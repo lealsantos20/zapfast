@@ -15,6 +15,8 @@ env:
 
 jobs:
   release-source:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     name: tag is on main
     runs-on: ubuntu-latest
     steps:

@@ -30,4 +30,6 @@ jobs:
   # (docs/_includes/jekyll_vitepress/head_end.html), so a local
   # `jekyll serve` does not report visits.
   docs:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     uses: crmne/jekyll-vitepress-theme/.github/workflows/publish-docs.yml@v1

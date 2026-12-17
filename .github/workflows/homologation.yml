@@ -1,0 +1,103 @@
+name: Homologation x64
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build
+        type: choice
+        required: true
+        default: windows
+        options:
+          - windows
+          - linux
+          - both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homologation-${{ github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64 portable
+    if: inputs.platform == 'windows' || inputs.platform == 'both'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: rustup target add x86_64-pc-windows-msvc
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: homologation-x64-v1
+      - name: Build preview (includes offline demo)
+        run: mbx build --locked --release --features demo --target x86_64-pc-windows-msvc
+      - name: Check binary and prepare portable artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = 'target/x86_64-pc-windows-msvc/release/zapfast.exe'
+          & $binary --version | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw 'Version check failed' }
+          $output = 'dist/windows-preview'
+          New-Item -ItemType Directory -Force $output | Out-Null
+          Copy-Item $binary, README.md, LICENSE, THIRD-PARTY-NOTICES.md, packaging/zapfast-portable.txt, packaging/homologation.md $output
+          $hash = (Get-FileHash "$output/zapfast.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  zapfast.exe" | Set-Content "$output/checksums.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zapfast-windows-x64-${{ github.run_number }}
+          path: dist/windows-preview/
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux x64 portable
+    if: inputs.platform == 'linux' || inputs.platform == 'both'
+    runs-on: ubuntu-24.04
+    container: debian:12
+    timeout-minutes: 120
+    steps:
+      - name: GUI build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
+            libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - run: rustup target add x86_64-unknown-linux-gnu
+      - name: Build preview (includes offline demo)
+        run: cargo build --locked --release --features demo --target x86_64-unknown-linux-gnu
+      - name: Check binary and prepare portable artifact
+        shell: bash
+        run: |
+          binary=target/x86_64-unknown-linux-gnu/release/zapfast
+          "$binary" --version
+          mkdir -p dist/zapfast-linux-x64
+          cp "$binary" README.md LICENSE THIRD-PARTY-NOTICES.md packaging/zapfast-portable.txt packaging/homologation.md dist/zapfast-linux-x64/
+          cd dist
+          tar czf zapfast-linux-x64.tar.gz zapfast-linux-x64
+          sha256sum zapfast-linux-x64.tar.gz > checksums.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zapfast-linux-x64-${{ github.run_number }}
+          path: |
+            dist/zapfast-linux-x64.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 14

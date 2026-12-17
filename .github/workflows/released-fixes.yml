@@ -22,6 +22,8 @@ permissions:
 
 jobs:
   settle:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     uses: crmne/copilot-triage/.github/workflows/settle.yml@v0
     secrets: inherit
     with:

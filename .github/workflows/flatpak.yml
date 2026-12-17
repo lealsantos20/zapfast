@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   build:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
