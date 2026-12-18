@@ -87,3 +87,5 @@ jobs:
         run: mbx clippy --locked --all-targets -- -D warnings
       - name: CRM targeted tests
         run: mbx test --locked --lib ui::crm::tests
+      - name: CRM encrypted storage tests
+        run: mbx test --locked --lib archive::crm::tests
