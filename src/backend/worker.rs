@@ -8137,6 +8137,15 @@ impl Worker {
             return;
         }
         match command {
+            Command::Crm(request) => {
+                let owner = if self.status.is_connected() {
+                    self.me_pn.as_deref().and_then(crate::model::phone_of)
+                } else {
+                    None
+                };
+                let response = crate::archive::crm::execute(&self.dirs.state, owner, request);
+                self.emit(Event::Crm(response));
+            }
             Command::FetchBlocklist => self.fetch_blocklist(),
             Command::SetBlocked { chat, blocked } => self.set_blocked(chat, blocked),
             Command::BlocklistFetched { generation, result } => {

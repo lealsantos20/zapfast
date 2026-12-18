@@ -2967,6 +2967,7 @@ pub fn forward_limit(frequently_forwarded: bool) -> usize {
 /// Actions queued by views and applied after drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    Crm(crate::archive::crm::Request),
     FetchBlocklist,
     SetBlocked {
         chat: ChatId,
