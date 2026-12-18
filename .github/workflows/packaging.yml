@@ -50,6 +50,8 @@ permissions:
 
 jobs:
   packaging:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     permissions:
       contents: write
     # v0.16.1 and the step that publishes the hosted repositories (apt, dnf
@@ -66,6 +68,8 @@ jobs:
   # update, and uninstalling with ZapFast running and without. Releases ship
   # only the MSI; the Inno script stays to make the old install to take over.
   windows-installer:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     name: Windows installer
     runs-on: windows-latest
     timeout-minutes: 20
@@ -160,6 +164,8 @@ jobs:
           "$1" --appimage-extract-and-run --version | grep -Ex '(zapfast|fastsapp) [0-9]+\.[0-9]+\.[0-9]+.*'
 
   user-installer:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     name: User installer
     runs-on: ubuntu-latest
     timeout-minutes: 10

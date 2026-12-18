@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   discover:
+    # The fork uses its own homologation workflow, not upstream publication/maintenance.
+    if: github.repository == 'crmne/zapfast'
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.reports.outputs.matrix }}

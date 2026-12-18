@@ -4,6 +4,17 @@ ZapFast is a small native WhatsApp client: Rust, egui, and the
 [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) library for the
 protocol. These notes are for coding agents and new contributors.
 
+## Konexar fork: supported builds
+
+For `lealsantos20/zapfast`, prioritize Windows x64 and Linux x64. Regular
+CI tests those platforms; macOS, ARM64 and Nix builds are suspended without
+removing their source or packaging recipes. Review changes in a pull request
+before merging. Use the manual homologation workflow for test binaries.
+Do not run upstream publication workflows from this fork or publish a release
+until the fork's distribution identity and independent update-signing keys
+have been prepared and reviewed. These fork-specific rules take precedence
+over upstream platform, branch and release policies below.
+
 ## Product boundaries
 
 - Keep it a small native client. No browser engine, no telemetry, no
