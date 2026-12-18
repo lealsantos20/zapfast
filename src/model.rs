@@ -2226,6 +2226,7 @@ pub enum Page {
     Communities,
     Settings,
     Wallpaper,
+    Crm,
 }
 
 /// One status update in the account's status feed. Statuses live for 24

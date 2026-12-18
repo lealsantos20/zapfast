@@ -39,6 +39,7 @@ pub enum Stop {
     Calls,
     Updates,
     Communities,
+    Crm,
     AllUnread,
     Starred,
     Archived,

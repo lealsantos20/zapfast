@@ -104,6 +104,7 @@ pub enum Destination {
     Archived,
     Locked,
     Settings,
+    Crm,
 }
 
 impl Destination {
@@ -116,6 +117,7 @@ impl Destination {
             Self::Calls => app.page == Page::Calls,
             Self::Updates => app.page == Page::Updates,
             Self::Communities => app.page == Page::Communities,
+            Self::Crm => app.page == Page::Crm,
             Self::AllUnread => every,
             Self::Starred => app.page == Page::Chats && app.show_starred && !every,
             Self::Archived => chats && app.show_archived,
@@ -175,6 +177,11 @@ impl Destination {
             Self::Communities => {
                 if app.page != Page::Communities {
                     actions.push(Action::Open(Page::Communities));
+                }
+            }
+            Self::Crm => {
+                if !self.lit(app) {
+                    actions.push(Action::Open(Page::Crm));
                 }
             }
             Self::AllUnread => {
@@ -276,6 +283,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Destination::Calls,
             Destination::Updates,
             Destination::Communities,
+            Destination::Crm,
         ];
         let minimum = top.len() as f32 * PLATE
             + (top.len() - 1) as f32 * GAP
@@ -433,6 +441,7 @@ fn destination_button(
                 ),
             )
         }
+        Destination::Crm => (Icon::ListChecks, Stop::Crm, "CRM".to_owned()),
         Destination::AllUnread => {
             // As the app icon counts them: a muted number's chats stay out.
             badge = app.unread_chat_count_everywhere();
@@ -559,6 +568,7 @@ mod tests {
                 Destination::Calls,
                 Destination::Updates,
                 Destination::Communities,
+                Destination::Crm,
                 Destination::AllUnread,
                 Destination::Starred,
                 Destination::Archived,
@@ -579,6 +589,10 @@ mod tests {
         assert_eq!(lit(&app), [Destination::Calls]);
         app.page = Page::Wallpaper;
         assert_eq!(lit(&app), [Destination::Settings]);
+        assert_eq!(Destination::Crm.actions(&app), [Action::Open(Page::Crm)]);
+        app.page = Page::Crm;
+        assert_eq!(lit(&app), [Destination::Crm]);
+        assert!(Destination::Crm.actions(&app).is_empty());
     }
 
     #[test]

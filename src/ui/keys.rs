@@ -305,6 +305,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // Taken here, the key never reaches the selection bar, and
             // would otherwise fall through to closing the chat.
             actions.push(Action::CancelSelection);
+        } else if app.page == Page::Crm && !app.call_surface_open() {
+            actions.extend(super::rail::Destination::Chats.actions(app));
         } else if app.show_all_unread && app.page == Page::Chats {
             actions.push(Action::ShowAllUnread(false));
         } else if app.show_starred {
