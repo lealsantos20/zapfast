@@ -1,6 +1,6 @@
 name: CI
 
-# Fast development checks; full regression suite is manual.
+# Light by default; select Standard manually before merging.
 on:
   push:
     branches: [main]
@@ -13,6 +13,12 @@ on:
       - '**.md'
   merge_group:
   workflow_dispatch:
+    inputs:
+      level:
+        description: Quality level
+        type: choice
+        default: light
+        options: [light, standard]
   schedule:
     - cron: '23 6 * * 1'
 
@@ -31,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       dependencies: ${{ steps.diff.outputs.dependencies }}
+      crm: ${{ steps.diff.outputs.crm }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,6 +54,13 @@ jobs:
           else
             echo 'dependencies=false' >> "$GITHUB_OUTPUT"
           fi
+          if [[ -z "$BASE" ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo 'crm=true' >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE" HEAD | grep -E '^(src/|tests/|Cargo\.|rust-toolchain|\.cargo/|\.github/workflows/ci)'; then
+            echo 'crm=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'crm=false' >> "$GITHUB_OUTPUT"
+          fi
   audit:
     needs: changes
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.dependencies == 'true'
@@ -62,6 +76,7 @@ jobs:
         run: cargo audit
 
   quality:
+    needs: changes
     if: github.event_name != 'schedule'
     name: quality
     runs-on: ubuntu-latest
@@ -71,6 +86,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Formatting
+        run: cargo fmt --all --check
       - name: GUI build dependencies
         run: |
           sudo apt-get update
@@ -81,11 +98,14 @@ jobs:
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-generation: quality-v1
-      - name: Formatting
-        run: cargo fmt --all --check
       - name: Clippy (default features)
         run: mbx clippy --locked --all-targets -- -D warnings
-      - name: CRM targeted tests
-        run: mbx test --locked --lib ui::crm::tests
-      - name: CRM encrypted storage tests
-        run: mbx test --locked --lib archive::crm::tests
+      - name: CRM essential tests (Light)
+        if: inputs.level != 'standard' && needs.changes.outputs.crm == 'true'
+        run: mbx test --locked --lib crm::tests
+      - name: All default tests (Standard)
+        if: inputs.level == 'standard'
+        run: mbx test --locked --all-targets
+      - name: Build (Standard)
+        if: inputs.level == 'standard'
+        run: mbx build --locked

@@ -5,7 +5,8 @@ use egui::{Frame, Margin, RichText, ScrollArea, Stroke, TextEdit, Ui};
 use crate::app::App;
 use crate::archive::crm::{Change, Lead, Operation, Request, Response};
 use crate::i18n::Locale;
-use crate::model::{Action, phone_of};
+use crate::model::{Action, Chat, ChatKind, Page, phone_of};
+use crate::theme::Icon;
 use crate::theme::Palette;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,7 +144,11 @@ impl Preview {
             }
             Ok(Change::Added(lead)) => {
                 let id = lead.id;
-                self.leads.push(lead);
+                if let Some(existing) = self.leads.iter_mut().find(|existing| existing.id == id) {
+                    *existing = lead;
+                } else {
+                    self.leads.push(lead);
+                }
                 self.select(id);
                 self.name.clear();
                 self.notes.clear();
@@ -174,6 +179,88 @@ impl Preview {
     }
 }
 
+fn owner(app: &App) -> Option<String> {
+    if app.is_connected() && !app.backend.is_offline() {
+        app.me
+            .as_deref()
+            .and_then(phone_of)
+            .filter(|phone| !phone.is_empty())
+            .map(str::to_owned)
+    } else {
+        None
+    }
+}
+
+fn linkable(chat: &Chat) -> bool {
+    !chat.locked
+        && chat.kind == ChatKind::Direct
+        && chat.id.split_once('@').is_some_and(|(user, server)| {
+            !user.is_empty() && matches!(server, "s.whatsapp.net" | "lid")
+        })
+}
+
+pub(crate) fn chat_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
+    if !linkable(chat) {
+        return;
+    }
+    let owner = owner(app);
+    app.crm_preview.set_owner(owner);
+    let locale = app.locale;
+    let preview = &mut app.crm_preview;
+    if preview.owner.is_none() {
+        return;
+    }
+    if !preview.loaded {
+        if !preview.failed {
+            if let Some(request) = preview.request(Operation::Load) {
+                app.actions.push(Action::Crm(request));
+            }
+            super::menu::item_enabled(
+                ui,
+                Some(Icon::Check),
+                tr(locale, "Loading CRM…", "Carregando CRM…"),
+                false,
+            );
+        } else if super::menu::item(
+            ui,
+            Some(Icon::Check),
+            tr(locale, "Retry CRM", "Tentar CRM novamente"),
+        ) && let Some(request) = preview.request(Operation::Load)
+        {
+            app.actions.push(Action::Crm(request));
+        }
+        return;
+    }
+    let linked = preview
+        .leads
+        .iter()
+        .find(|lead| lead.chat_id.as_deref() == Some(chat.id.as_str()))
+        .map(|lead| lead.id);
+    let label = if linked.is_some() {
+        tr(locale, "Open lead in CRM", "Abrir lead no CRM")
+    } else {
+        tr(locale, "Add to CRM", "Adicionar ao CRM")
+    };
+    if super::menu::item_enabled(ui, Some(Icon::Check), label, preview.pending.is_none()) {
+        if let Some(id) = linked {
+            preview.select(id);
+        } else {
+            let name = app.chat_title(chat);
+            if let Some(request) = app.crm_preview.request(Operation::AddLinked {
+                name: if name.trim().is_empty() {
+                    chat.id.clone()
+                } else {
+                    name
+                },
+                chat_id: chat.id.clone(),
+            }) {
+                app.actions.push(Action::Crm(request));
+            }
+        }
+        app.actions.push(Action::Open(Page::Crm));
+    }
+}
+
 pub(crate) fn show(app: &mut App, ui: &mut Ui) {
     let locale = app.locale;
     let palette = app.palette;
@@ -186,17 +273,18 @@ pub(crate) fn show(app: &mut App, ui: &mut Ui) {
         app.actions.extend(actions);
     }
 
-    let owner = if app.is_connected() && !app.backend.is_offline() {
-        app.me
-            .as_deref()
-            .and_then(phone_of)
-            .filter(|phone| !phone.is_empty())
-            .map(str::to_owned)
-    } else {
-        None
-    };
+    let owner = owner(app);
     app.crm_preview.set_owner(owner);
     let mut request = None;
+    let mut open_chat = None;
+    let available = app
+        .crm_preview
+        .selected
+        .and_then(|id| app.crm_preview.leads.iter().find(|lead| lead.id == id))
+        .and_then(|lead| lead.chat_id.as_deref())
+        .and_then(|id| app.chat(id))
+        .filter(|chat| linkable(chat))
+        .map(|chat| chat.id.clone());
     ScrollArea::vertical()
         .id_salt("crm-preview")
         .auto_shrink([false, false])
@@ -240,16 +328,27 @@ pub(crate) fn show(app: &mut App, ui: &mut Ui) {
                     if preview.pending.is_some() {
                         ui.disable();
                     }
-                    request = board(ui, preview, locale, &palette);
+                    request = board(ui, preview, locale, &palette, &available, &mut open_chat);
                 });
             });
         });
     if let Some(request) = request {
         app.actions.push(Action::Crm(request));
     }
+    if let Some(chat) = open_chat {
+        app.actions.push(Action::Open(Page::Chats));
+        app.actions.push(Action::OpenChat(chat));
+    }
 }
 
-fn board(ui: &mut Ui, preview: &mut Preview, locale: Locale, palette: &Palette) -> Option<Request> {
+fn board(
+    ui: &mut Ui,
+    preview: &mut Preview,
+    locale: Locale,
+    palette: &Palette,
+    available: &Option<String>,
+    open_chat: &mut Option<String>,
+) -> Option<Request> {
     let mut request = None;
     ui.label(
         RichText::new(tr(
@@ -336,6 +435,7 @@ fn board(ui: &mut Ui, preview: &mut Preview, locale: Locale, palette: &Palette) 
         && let Some(lead) = preview.leads.iter().find(|lead| lead.id == id)
     {
         let name = lead.name.clone();
+        let chat_id = lead.chat_id.clone();
         ui.add_space(12.0);
         Frame::new()
             .inner_margin(Margin::same(12))
@@ -344,6 +444,18 @@ fn board(ui: &mut Ui, preview: &mut Preview, locale: Locale, palette: &Palette) 
             .show(ui, |ui| {
                 ui.strong(tr(locale, "Lead details", "Detalhes do lead"));
                 ui.label(name);
+                if let Some(id) = chat_id.as_ref()
+                    && available.as_ref() == Some(id)
+                    && ui
+                        .button(tr(
+                            locale,
+                            "Open WhatsApp chat",
+                            "Abrir conversa no WhatsApp",
+                        ))
+                        .clicked()
+                {
+                    *open_chat = Some(id.clone());
+                }
                 ui.label(tr(locale, "Notes", "Observações"));
                 ui.add(TextEdit::multiline(&mut preview.edit_notes).desired_rows(3));
                 ui.label(tr(locale, "Stage", "Etapa"));
@@ -460,6 +572,7 @@ mod tests {
                 name: "Example".into(),
                 notes: "Sample notes".into(),
                 stage: 0,
+                chat_id: None,
             })),
         });
         assert_eq!(preview.count(Stage::New), 1);
@@ -508,6 +621,7 @@ mod tests {
                 name: "Old result".into(),
                 notes: String::new(),
                 stage: 0,
+                chat_id: None,
             })),
         });
         assert!(preview.leads.is_empty());

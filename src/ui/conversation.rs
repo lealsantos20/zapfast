@@ -732,6 +732,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 }
                                 ui.separator();
                             }
+                            super::crm::chat_menu(app, ui, chat);
                             if super::menu::item(ui, Some(Icon::Info), info_label.as_ref()) {
                                 app.actions.push(Action::OpenInfo(chat.id.clone()));
                             }

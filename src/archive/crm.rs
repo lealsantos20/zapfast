@@ -14,6 +14,7 @@ pub struct Lead {
     pub name: String,
     pub notes: String,
     pub stage: i64,
+    pub chat_id: Option<String>,
 }
 
 /// The file has its own keyring entry, independent of the message archive.
@@ -52,6 +53,20 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS leads_owner ON leads(owner, id);",
         )?;
+        let has_chat_id = {
+            let mut statement = connection.prepare("PRAGMA table_info(leads)")?;
+            let names = statement.query_map([], |row| row.get::<_, String>(1))?;
+            names
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .iter()
+                .any(|name| name == "chat_id")
+        };
+        if !has_chat_id {
+            connection.execute_batch("ALTER TABLE leads ADD COLUMN chat_id TEXT;")?;
+        }
+        connection.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS leads_owner_chat ON leads(owner, chat_id);",
+        )?;
         Ok(Self {
             connection,
             owner: owner.to_owned(),
@@ -60,15 +75,16 @@ impl Store {
 
     /// Reads only manually entered CRM records, in stable insertion order.
     pub fn leads(&self) -> Result<Vec<Lead>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, name, notes, stage FROM leads WHERE owner = ?1 ORDER BY id")?;
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, notes, stage, chat_id FROM leads WHERE owner = ?1 ORDER BY id",
+        )?;
         let rows = statement.query_map([&self.owner], |row| {
             Ok(Lead {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 notes: row.get(2)?,
                 stage: row.get(3)?,
+                chat_id: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -83,6 +99,20 @@ impl Store {
             params![self.owner, name, notes],
         )?;
         Ok(self.connection.last_insert_rowid())
+    }
+
+    /// Creates or retrieves a lead linked to an explicitly selected conversation.
+    pub fn insert_linked(&self, name: &str, chat_id: &str) -> Result<Lead> {
+        ensure!(!name.trim().is_empty(), "Lead name is required");
+        ensure!(!chat_id.trim().is_empty(), "Chat ID is required");
+        self.connection.execute(
+            "INSERT INTO leads (owner, name, notes, stage, chat_id) VALUES (?1, ?2, '', 0, ?3) ON CONFLICT(owner, chat_id) DO NOTHING",
+            params![self.owner, name.trim(), chat_id],
+        )?;
+        self.leads()?
+            .into_iter()
+            .find(|lead| lead.chat_id.as_deref() == Some(chat_id))
+            .ok_or_else(|| anyhow::anyhow!("Linked lead not found"))
     }
 
     /// Atomically updates the notes and stage of an existing lead.
@@ -102,6 +132,7 @@ impl Store {
 pub enum Operation {
     Load,
     Add { name: String, notes: String },
+    AddLinked { name: String, chat_id: String },
     Update { id: i64, notes: String, stage: i64 },
 }
 
@@ -169,7 +200,11 @@ impl Store {
                     name: name.trim().to_owned(),
                     notes,
                     stage: 0,
+                    chat_id: None,
                 })
+            }
+            Operation::AddLinked { name, chat_id } => {
+                Change::Added(self.insert_linked(&name, &chat_id)?)
             }
             Operation::Update { id, notes, stage } => {
                 self.update(id, &notes, stage)?;
@@ -207,6 +242,7 @@ mod tests {
                 name: "Example".into(),
                 notes: "updated fixture".into(),
                 stage: 3,
+                chat_id: None,
             }]
         );
     }
@@ -236,6 +272,29 @@ mod tests {
         let a = Store::with_key(&path, &key, "111").unwrap();
         assert_eq!(a.leads().unwrap().len(), 1);
         assert_eq!(a.leads().unwrap()[0].id, id);
+    }
+
+    #[test]
+    fn linked_leads_are_unique_per_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("crm.db");
+        let store = Store::with_key(&path, &[7; 32], "111").unwrap();
+        let first = store
+            .insert_linked("Example", "fixture@s.whatsapp.net")
+            .unwrap();
+        let again = store
+            .insert_linked("Other", "fixture@s.whatsapp.net")
+            .unwrap();
+        assert_eq!(first, again);
+        assert_eq!(store.leads().unwrap().len(), 1);
+        let other = Store::with_key(&path, &[7; 32], "222").unwrap();
+        assert_ne!(
+            other
+                .insert_linked("Example", "fixture@s.whatsapp.net")
+                .unwrap()
+                .id,
+            first.id
+        );
     }
 
     #[test]
