@@ -56,7 +56,10 @@ impl Store {
         let has_chat_id = {
             let mut statement = connection.prepare("PRAGMA table_info(leads)")?;
             let names = statement.query_map([], |row| row.get::<_, String>(1))?;
-            names.collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|name| name == "chat_id")
+            names
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .iter()
+                .any(|name| name == "chat_id")
         };
         if !has_chat_id {
             connection.execute_batch("ALTER TABLE leads ADD COLUMN chat_id TEXT;")?;
@@ -72,9 +75,9 @@ impl Store {
 
     /// Reads only manually entered CRM records, in stable insertion order.
     pub fn leads(&self) -> Result<Vec<Lead>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, name, notes, stage, chat_id FROM leads WHERE owner = ?1 ORDER BY id")?;
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, notes, stage, chat_id FROM leads WHERE owner = ?1 ORDER BY id",
+        )?;
         let rows = statement.query_map([&self.owner], |row| {
             Ok(Lead {
                 id: row.get(0)?,
@@ -276,12 +279,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crm.db");
         let store = Store::with_key(&path, &[7; 32], "111").unwrap();
-        let first = store.insert_linked("Example", "fixture@s.whatsapp.net").unwrap();
-        let again = store.insert_linked("Other", "fixture@s.whatsapp.net").unwrap();
+        let first = store
+            .insert_linked("Example", "fixture@s.whatsapp.net")
+            .unwrap();
+        let again = store
+            .insert_linked("Other", "fixture@s.whatsapp.net")
+            .unwrap();
         assert_eq!(first, again);
         assert_eq!(store.leads().unwrap().len(), 1);
         let other = Store::with_key(&path, &[7; 32], "222").unwrap();
-        assert_ne!(other.insert_linked("Example", "fixture@s.whatsapp.net").unwrap().id, first.id);
+        assert_ne!(
+            other
+                .insert_linked("Example", "fixture@s.whatsapp.net")
+                .unwrap()
+                .id,
+            first.id
+        );
     }
 
     #[test]
