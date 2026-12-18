@@ -143,7 +143,11 @@ impl Preview {
             }
             Ok(Change::Added(lead)) => {
                 let id = lead.id;
-                self.leads.push(lead);
+                if let Some(existing) = self.leads.iter_mut().find(|existing| existing.id == id) {
+                    *existing = lead;
+                } else {
+                    self.leads.push(lead);
+                }
                 self.select(id);
                 self.name.clear();
                 self.notes.clear();
@@ -460,6 +464,7 @@ mod tests {
                 name: "Example".into(),
                 notes: "Sample notes".into(),
                 stage: 0,
+                chat_id: None,
             })),
         });
         assert_eq!(preview.count(Stage::New), 1);
@@ -508,6 +513,7 @@ mod tests {
                 name: "Old result".into(),
                 notes: String::new(),
                 stage: 0,
+                chat_id: None,
             })),
         });
         assert!(preview.leads.is_empty());
