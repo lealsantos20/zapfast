@@ -2312,6 +2312,8 @@ impl App {
         // The key outlives the archive only by mistake: forget it once the
         // archive is gone, never before.
         let key = crate::archive::archive_key_identity(&dirs.archive_db()).ok();
+        let crm_db = crate::archive::crm::database_path(&dirs.state);
+        let crm_key = crate::archive::archive_key_identity(&crm_db).ok();
         let state_error = std::fs::remove_dir_all(&dirs.state).err();
         let cache_error = std::fs::remove_dir_all(&dirs.cache)
             .err()
@@ -2322,6 +2324,13 @@ impl App {
             && let Err(error) = crate::archive::forget_archive_key(&identity)
         {
             log::warn!("could not delete a removed account's archive key: {error:#}");
+        }
+        if let Some(identity) = crm_key
+            && !crm_db.exists()
+            && cfg!(not(test))
+            && let Err(error) = crate::archive::forget_archive_key(&identity)
+        {
+            log::warn!("could not delete a removed account's CRM key: {error:#}");
         }
         self.accounts.remove(index);
         if !self.offers_all_unread_now() {
@@ -4263,6 +4272,7 @@ impl App {
 
     fn apply_backend_event(&mut self, event: Event, live: bool) {
         match event {
+            Event::Crm(response) => self.crm_preview.receive(response),
             Event::StorageStats {
                 stats,
                 token,
@@ -4324,6 +4334,12 @@ impl App {
                 name,
                 about,
             } => {
+                if self.is_connected() {
+                    let owner = crate::model::phone_of(&id)
+                        .filter(|phone| !phone.is_empty())
+                        .map(str::to_owned);
+                    self.crm_preview.set_owner(owner);
+                }
                 self.me = Some(id);
                 self.me_lid = lid;
                 self.me_name = name;
@@ -5801,6 +5817,9 @@ impl App {
 
     /// Updates one account's link state, discarding its drafts when it is unlinked.
     fn handle_link(&mut self, status: LinkStatus, live: bool) {
+        if !status.is_connected() {
+            self.crm_preview.set_owner(None);
+        }
         // Only a drop after being connected is news; the startup sequence
         // (Starting, Connecting, Connected) stays silent. An account that is
         // not on screen is never announced.
@@ -8180,6 +8199,11 @@ impl App {
             // link opens the chat it named; the rest would show or change
             // what the lock hides.
             match action {
+                Action::Crm(request) => self.crm_preview.receive(crate::archive::crm::Response {
+                    owner: request.owner,
+                    token: request.token,
+                    result: Err(()),
+                }),
                 Action::OpenMessage { chat, message } => {
                     let account = self.account().id.clone();
                     self.app_lock.defer(crate::app_lock::Deferred::Message(
@@ -8278,6 +8302,7 @@ impl App {
             return;
         }
         match action {
+            Action::Crm(request) => self.backend.send(Command::Crm(request)),
             Action::FetchBlocklist => self.backend.send(Command::FetchBlocklist),
             Action::SetBlocked { chat, blocked } => {
                 if self.is_connected() && self.blocklist.editable() {

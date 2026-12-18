@@ -16,39 +16,54 @@ pub struct Lead {
     pub stage: i64,
 }
 
+/// The file has its own keyring entry, independent of the message archive.
+pub fn database_path(account_state: &Path) -> std::path::PathBuf {
+    account_state.join("crm").join("crm.db")
+}
+
 /// Persistent CRM repository. Each account has a separate credential and file.
 pub struct Store {
     connection: Connection,
+    owner: String,
 }
 
 impl Store {
     /// Opens the CRM in a dedicated subdirectory of the account state.
     /// A missing or inaccessible encryption key is an error, not a reset.
-    pub fn open(account_state: &Path) -> Result<Self> {
-        let path = account_state.join("crm").join("crm.db");
+    pub fn open(account_state: &Path, owner: &str) -> Result<Self> {
+        let path = database_path(account_state);
         let key = encryption::key_for(&path)?;
-        Self::with_key(&path, &key)
+        Self::with_key(&path, &key, owner)
     }
 
-    fn with_key(path: &Path, key: &[u8; 32]) -> Result<Self> {
+    fn with_key(path: &Path, key: &[u8; 32], owner: &str) -> Result<Self> {
+        ensure!(
+            !owner.is_empty() && owner.bytes().all(|b| b.is_ascii_digit()),
+            "Invalid CRM owner"
+        );
         let connection = encryption::open(path, key)?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS leads (
                 id INTEGER PRIMARY KEY,
+                owner TEXT NOT NULL,
                 name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                 notes TEXT NOT NULL,
                 stage INTEGER NOT NULL CHECK(stage BETWEEN 0 AND 4)
-            );",
+            );
+            CREATE INDEX IF NOT EXISTS leads_owner ON leads(owner, id);",
         )?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            owner: owner.to_owned(),
+        })
     }
 
     /// Reads only manually entered CRM records, in stable insertion order.
     pub fn leads(&self) -> Result<Vec<Lead>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, name, notes, stage FROM leads ORDER BY id")?;
-        let rows = statement.query_map([], |row| {
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, notes, stage FROM leads WHERE owner = ?1 ORDER BY id",
+        )?;
+        let rows = statement.query_map([&self.owner], |row| {
             Ok(Lead {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -64,8 +79,8 @@ impl Store {
         let name = name.trim();
         ensure!(!name.is_empty(), "Lead name is required");
         self.connection.execute(
-            "INSERT INTO leads (name, notes, stage) VALUES (?1, ?2, 0)",
-            params![name, notes],
+            "INSERT INTO leads (owner, name, notes, stage) VALUES (?1, ?2, ?3, 0)",
+            params![self.owner, name, notes],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
@@ -74,11 +89,104 @@ impl Store {
     pub fn update(&self, id: i64, notes: &str, stage: i64) -> Result<()> {
         ensure!((0..=4).contains(&stage), "Invalid lead stage");
         let changed = self.connection.execute(
-            "UPDATE leads SET notes = ?1, stage = ?2 WHERE id = ?3",
-            params![notes, stage, id],
+            "UPDATE leads SET notes = ?1, stage = ?2 WHERE id = ?3 AND owner = ?4",
+            params![notes, stage, id, self.owner],
         )?;
         ensure!(changed == 1, "Lead not found");
         Ok(())
+    }
+}
+
+/// Work requested by the CRM view. No operation accesses chat history.
+#[derive(Clone, PartialEq)]
+pub enum Operation {
+    Load,
+    Add {
+        name: String,
+        notes: String,
+    },
+    Update {
+        id: i64,
+        notes: String,
+        stage: i64,
+    },
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Request {
+    pub owner: String,
+    pub token: u64,
+    pub operation: Operation,
+}
+
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Do not include the account number or lead details in diagnostics.
+        f.debug_struct("CrmRequest")
+            .field("token", &self.token)
+            .finish()
+    }
+}
+
+pub enum Change {
+    Loaded(Vec<Lead>),
+    Added(Lead),
+    Updated {
+        id: i64,
+        notes: String,
+        stage: i64,
+    },
+}
+
+pub struct Response {
+    pub owner: String,
+    pub token: u64,
+    pub result: std::result::Result<Change, ()>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CrmResponse")
+            .field("token", &self.token)
+            .finish()
+    }
+}
+
+/// Called on the account worker. Recheck the authenticated account before
+/// opening the keyring or touching a file, including delayed UI requests.
+pub fn execute(account_state: &Path, owner: Option<&str>, request: Request) -> Response {
+    let result = if owner == Some(request.owner.as_str()) {
+        Store::open(account_state, &request.owner)
+            .and_then(|store| store.apply(request.operation))
+            .map_err(|_| ())
+    } else {
+        Err(())
+    };
+    Response {
+        owner: request.owner,
+        token: request.token,
+        result,
+    }
+}
+
+impl Store {
+    fn apply(&self, operation: Operation) -> Result<Change> {
+        Ok(match operation {
+            Operation::Load => Change::Loaded(self.leads()?),
+            Operation::Add { name, notes } => {
+                let id = self.insert(&name, &notes)?;
+                Change::Added(Lead {
+                    id,
+                    name: name.trim().to_owned(),
+                    notes,
+                    stage: 0,
+                })
+            }
+            Operation::Update { id, notes, stage } => {
+                self.update(id, &notes, stage)?;
+                Change::Updated { id, notes, stage }
+            }
+        })
     }
 }
 
@@ -91,7 +199,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crm.db");
         let key = [7; 32];
-        let store = Store::with_key(&path, &key).unwrap();
+        let store = Store::with_key(&path, &key, "111").unwrap();
         assert!(store.insert("  ", "").is_err());
         let id = store.insert(" Example ", "fixture note").unwrap();
         store.update(id, "updated fixture", 3).unwrap();
@@ -100,9 +208,9 @@ mod tests {
         drop(store);
         let bytes = std::fs::read(&path).unwrap();
         assert!(!bytes.starts_with(b"SQLite format 3\0"));
-        assert!(Store::with_key(&path, &[8; 32]).is_err());
+        assert!(Store::with_key(&path, &[8; 32], "111").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        let store = Store::with_key(&path, &key).unwrap();
+        let store = Store::with_key(&path, &key, "111").unwrap();
         assert_eq!(
             store.leads().unwrap(),
             vec![Lead {
@@ -117,9 +225,40 @@ mod tests {
     #[test]
     fn crm_accounts_are_isolated() {
         let dir = tempfile::tempdir().unwrap();
-        let a = Store::with_key(&dir.path().join("a.db"), &[1; 32]).unwrap();
-        let b = Store::with_key(&dir.path().join("b.db"), &[2; 32]).unwrap();
+        let a = Store::with_key(&dir.path().join("a.db"), &[1; 32], "111").unwrap();
+        let b = Store::with_key(&dir.path().join("b.db"), &[2; 32], "111").unwrap();
         a.insert("Account A fixture", "").unwrap();
         assert!(b.leads().unwrap().is_empty());
     }
+
+    #[test]
+    fn relinking_same_slot_does_not_expose_previous_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("crm.db");
+        let key = [7; 32];
+        let a = Store::with_key(&path, &key, "111").unwrap();
+        let id = a.insert("First owner fixture", "").unwrap();
+        drop(a);
+        let b = Store::with_key(&path, &key, "222").unwrap();
+        assert!(b.leads().unwrap().is_empty());
+        assert!(b.update(id, "wrong owner", 3).is_err());
+        b.insert("Second owner fixture", "").unwrap();
+        drop(b);
+        let a = Store::with_key(&path, &key, "111").unwrap();
+        assert_eq!(a.leads().unwrap().len(), 1);
+        assert_eq!(a.leads().unwrap()[0].id, id);
+    }
+
+    #[test]
+    fn stale_request_never_opens_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = Request {
+            owner: "111".into(),
+            token: 1,
+            operation: Operation::Load,
+        };
+        assert!(execute(dir.path(), Some("222"), request).result.is_err());
+        assert!(!database_path(dir.path()).exists());
+    }
 }
+

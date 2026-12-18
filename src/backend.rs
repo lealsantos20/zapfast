@@ -166,6 +166,7 @@ pub struct SendTurn {
 
 #[derive(Debug)]
 pub enum Command {
+    Crm(crate::archive::crm::Request),
     FetchBlocklist,
     SetBlocked {
         chat: ChatId,
@@ -1342,6 +1343,7 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Crm(crate::archive::crm::Response),
     Blocklist {
         state: crate::blocking::Blocklist,
         error: Option<crate::blocking::Failure>,
