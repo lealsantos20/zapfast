@@ -17,6 +17,7 @@ pub use broadcast_lists::Adopted;
 mod calls;
 pub mod chat_export;
 pub use calls::CALL_LOG_LIMIT;
+pub mod crm;
 mod drafts;
 mod encryption;
 pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key};
