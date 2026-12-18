@@ -447,7 +447,11 @@ fn board(
                 if let Some(id) = chat_id.as_ref()
                     && available.as_ref() == Some(id)
                     && ui
-                        .button(tr(locale, "Open WhatsApp chat", "Abrir conversa no WhatsApp"))
+                        .button(tr(
+                            locale,
+                            "Open WhatsApp chat",
+                            "Abrir conversa no WhatsApp",
+                        ))
                         .clicked()
                 {
                     *open_chat = Some(id.clone());
