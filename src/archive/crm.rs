@@ -133,8 +133,14 @@ impl Store {
 #[derive(Clone, PartialEq)]
 pub enum Operation {
     Load,
-    Add { name: String, notes: String },
-    AddLinked { name: String, chat_id: String },
+    Add {
+        name: String,
+        notes: String,
+    },
+    AddLinked {
+        name: String,
+        chat_id: String,
+    },
     Update {
         id: i64,
         name: String,
