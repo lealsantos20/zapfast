@@ -127,12 +127,25 @@ impl Store {
         ensure!(changed == 1, "Lead not found");
         Ok(())
     }
+
+    /// Deletes only the account's CRM record. The WhatsApp chat is untouched.
+    pub fn delete(&self, id: i64) -> Result<()> {
+        let changed = self.connection.execute(
+            "DELETE FROM leads WHERE id = ?1 AND owner = ?2",
+            params![id, self.owner],
+        )?;
+        ensure!(changed == 1, "Lead not found");
+        Ok(())
+    }
 }
 
 /// Work requested by the CRM view. No operation accesses chat history.
 #[derive(Clone, PartialEq)]
 pub enum Operation {
     Load,
+    Delete {
+        id: i64,
+    },
     Add {
         name: String,
         notes: String,
@@ -167,6 +180,9 @@ impl std::fmt::Debug for Request {
 
 pub enum Change {
     Loaded(Vec<Lead>),
+    Deleted {
+        id: i64,
+    },
     Added(Lead),
     Updated {
         id: i64,
@@ -211,6 +227,10 @@ impl Store {
     fn apply(&self, operation: Operation) -> Result<Change> {
         Ok(match operation {
             Operation::Load => Change::Loaded(self.leads()?),
+            Operation::Delete { id } => {
+                self.delete(id)?;
+                Change::Deleted { id }
+            }
             Operation::Add { name, notes } => {
                 let id = self.insert(&name, &notes)?;
                 Change::Added(Lead {
@@ -296,6 +316,7 @@ mod tests {
         let b = Store::with_key(&path, &key, "222").unwrap();
         assert!(b.leads().unwrap().is_empty());
         assert!(b.update(id, "Example", "wrong owner", 3).is_err());
+        assert!(b.delete(id).is_err());
         b.insert("Second owner fixture", "").unwrap();
         drop(b);
         let a = Store::with_key(&path, &key, "111").unwrap();
@@ -329,6 +350,22 @@ mod tests {
                 .id,
             first.id
         );
+    }
+
+    #[test]
+    fn deleting_a_linked_lead_allows_recreation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::with_key(&dir.path().join("crm.db"), &[7; 32], "111").unwrap();
+        let lead = store
+            .insert_linked("Example", "fixture@s.whatsapp.net")
+            .unwrap();
+        store.delete(lead.id).unwrap();
+        assert!(store.leads().unwrap().is_empty());
+        assert!(store.delete(lead.id).is_err());
+        let recreated = store
+            .insert_linked("Example", "fixture@s.whatsapp.net")
+            .unwrap();
+        assert_eq!(recreated.chat_id, lead.chat_id);
     }
 
     #[test]
