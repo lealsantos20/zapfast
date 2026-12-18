@@ -9,6 +9,7 @@ mod chat_export;
 pub mod chats;
 pub mod communities;
 pub mod conversation;
+pub(crate) mod crm;
 pub mod dialogs;
 pub(crate) mod focus;
 mod glass;
@@ -146,7 +147,7 @@ fn list_pane_only(app: &App) -> bool {
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
         Page::Updates => app.status_viewer.is_none() && !app.status_composing,
         Page::Communities => app.current_chat().is_none() && app.selected_community.is_none(),
-        Page::Settings | Page::Wallpaper => false,
+        Page::Settings | Page::Wallpaper | Page::Crm => false,
     }
 }
 
@@ -161,6 +162,26 @@ fn announce(app: &mut App, ctx: &egui::Context) {
 fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if list_only {
         chats::full_show(app, ui);
+        return;
+    }
+    if app.page == Page::Crm {
+        if macos_title_strip(app, ui.ctx()) {
+            title_strip(app, ui);
+        }
+        if !narrow(ui.ctx()) {
+            rail::show(app, ui, false);
+        }
+        egui::CentralPanel::default()
+            .frame(central_frame(app))
+            .show(ui, |ui| {
+                let top = ui.max_rect();
+                caption_drag(
+                    ui,
+                    egui::Rect::from_min_size(top.min, vec2(top.width(), theme::TOP_BAR_HEIGHT)),
+                );
+                ui.add_space(theme::TOP_BAR_HEIGHT);
+                crm::show(app, ui);
+            });
         return;
     }
     // A narrow window gives the open chat or page all of its width; the
@@ -217,6 +238,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                     communities::show(app, ui);
                 }
                 Page::Wallpaper => settings::wallpaper_show(app, ui),
+                Page::Crm => unreachable!("CRM has its own full-width layout"),
             }
         });
     if let Some(region) = search_overlay {
@@ -882,7 +904,7 @@ pub fn macos_title_strip(app: &App, ctx: &egui::Context) -> bool {
     let crowded = app.info_visible()
         && ctx.content_rect().width() - chats::compact_width(ctx)
             < pane::INFO_MIN + pane::INFO_CONVERSATION_MIN;
-    !full_list && !crowded
+    app.page == Page::Crm || (!full_list && !crowded)
 }
 
 /// The strip's height in points at the current zoom, whole points of room

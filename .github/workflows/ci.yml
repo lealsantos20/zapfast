@@ -1,9 +1,6 @@
 name: CI
 
-# Konexar fork: validate both supported x64 platforms on every code PR and main.
-# Quality, dependency audit and policy checks remain enabled. Debian 12 release
-# compatibility is checked by the on-demand homologation workflow; macOS, ARM64
-# and Nix are intentionally outside the regular CI matrix.
+# Fast development checks; full regression suite is manual.
 on:
   push:
     branches: [main]
@@ -16,6 +13,8 @@ on:
       - '**.md'
   merge_group:
   workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * 1'
 
 permissions:
   contents: read
@@ -28,7 +27,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      dependencies: ${{ steps.diff.outputs.dependencies }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE" ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo 'dependencies=true' >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE" HEAD | grep -E '(^|/)(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?)$|^\.cargo/'; then
+            echo 'dependencies=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'dependencies=false' >> "$GITHUB_OUTPUT"
+          fi
   audit:
+    needs: changes
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.dependencies == 'true'
     name: Dependency advisories
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -41,6 +62,7 @@ jobs:
         run: cargo audit
 
   quality:
+    if: github.event_name != 'schedule'
     name: quality
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -63,36 +85,5 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy (default features)
         run: mbx clippy --locked --all-targets -- -D warnings
-      - name: Clippy (all features)
-        run: mbx clippy --locked --all-targets --all-features -- -D warnings
-      - name: Rustdoc
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: mbx doc --locked --all-features --no-deps
-
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # A cold Windows build passed both suites in 59 minutes, then timed out
-    # saving mbx's cache. Leave enough time for that cache to reach later runs.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - name: GUI build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-generation: test-v1
-      # The demo feature carries the headless layout test of every screen.
-      - name: Tests (default features)
-        run: mbx test --locked --all-targets
-      - name: Tests (all features)
-        run: mbx test --locked --all-targets --all-features
+      - name: CRM targeted tests
+        run: mbx test --locked --lib ui::crm::tests

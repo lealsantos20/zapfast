@@ -39,6 +39,7 @@ pub struct Account {
     pub me_about: Option<String>,
     /// The phone's "Disable link previews", for this account.
     pub link_previews_disabled: bool,
+    pub(crate) crm_preview: crate::ui::crm::Preview,
     pub chats: Vec<Chat>,
     pub contacts: HashMap<String, Contact>,
     pub conversations: HashMap<ChatId, Conversation>,
@@ -254,6 +255,7 @@ impl Account {
             me_name: None,
             me_about: None,
             link_previews_disabled: false,
+            crm_preview: crate::ui::crm::Preview::default(),
             chats: Vec::new(),
             contacts: HashMap::new(),
             conversations: HashMap::new(),
