@@ -65,6 +65,7 @@ pub(crate) struct Preview {
     name: String,
     notes: String,
     selected: Option<i64>,
+    confirm_delete: bool,
     edit_name: String,
     edit_notes: String,
     edit_stage: Stage,
@@ -124,6 +125,7 @@ impl Preview {
     fn select(&mut self, id: i64) {
         if let Some(lead) = self.leads.iter().find(|lead| lead.id == id) {
             self.selected = Some(id);
+            self.confirm_delete = false;
             self.edit_name.clone_from(&lead.name);
             self.edit_notes.clone_from(&lead.notes);
             self.edit_stage = Stage::ALL
@@ -144,6 +146,13 @@ impl Preview {
             Ok(Change::Loaded(leads)) => {
                 self.leads = leads;
                 self.loaded = true;
+            }
+            Ok(Change::Deleted { id }) => {
+                self.leads.retain(|lead| lead.id != id);
+                if self.selected == Some(id) {
+                    self.selected = None;
+                    self.confirm_delete = false;
+                }
             }
             Ok(Change::Added(lead)) => {
                 let id = lead.id;
@@ -483,12 +492,33 @@ fn board(
                 {
                     request = preview.save();
                 }
+                if preview.confirm_delete {
+                    ui.label(tr(
+                        locale,
+                        "Delete this lead? The WhatsApp chat will be kept.",
+                        "Excluir este lead? A conversa do WhatsApp será mantida.",
+                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .button(tr(locale, "Confirm deletion", "Confirmar exclusão"))
+                            .clicked()
+                        {
+                            request = preview.request(Operation::Delete { id });
+                        }
+                        if ui.button(tr(locale, "Cancel", "Cancelar")).clicked() {
+                            preview.confirm_delete = false;
+                        }
+                    });
+                } else if ui.button(tr(locale, "Delete lead", "Excluir lead")).clicked() {
+                    preview.confirm_delete = true;
+                }
             });
         if ui
             .button(tr(locale, "Close details", "Fechar detalhes"))
             .clicked()
         {
             preview.selected = None;
+            preview.confirm_delete = false;
         }
     }
     request
@@ -610,6 +640,30 @@ mod tests {
         });
         assert_eq!(preview.count(Stage::Won), 1);
         assert_eq!(preview.leads[0].name, "Renamed");
+    }
+
+    #[test]
+    fn deletion_updates_the_board_only_after_confirmation_from_storage() {
+        let mut preview = ready();
+        preview.leads.push(Lead {
+            id: 42,
+            name: "Example".into(),
+            notes: String::new(),
+            stage: 0,
+            chat_id: Some("fixture@s.whatsapp.net".into()),
+        });
+        preview.select(42);
+        preview.confirm_delete = true;
+        let request = preview.request(Operation::Delete { id: 42 }).unwrap();
+        assert_eq!(preview.leads.len(), 1);
+        preview.receive(Response {
+            owner: request.owner,
+            token: request.token,
+            result: Ok(Change::Deleted { id: 42 }),
+        });
+        assert!(preview.leads.is_empty());
+        assert_eq!(preview.selected, None);
+        assert!(!preview.confirm_delete);
     }
 
     #[test]
