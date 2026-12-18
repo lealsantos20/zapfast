@@ -293,8 +293,10 @@ mod tests {
 
     #[test]
     fn empty_name_is_rejected_and_new_records_start_at_new() {
-        let mut preview = Preview::default();
-        preview.name = "  ".into();
+        let mut preview = Preview {
+            name: "  ".into(),
+            ..Preview::default()
+        };
         assert!(!preview.add());
         preview.name = "  Example  ".into();
         assert!(preview.add());
