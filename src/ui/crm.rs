@@ -39,7 +39,10 @@ impl Stage {
 
 // Fork-only UI copy; otherwise use English as a fallback.
 fn tr(locale: Locale, en: &'static str, pt: &'static str) -> &'static str {
-    if matches!(locale, Locale::PortugueseBrazil | Locale::PortuguesePortugal) {
+    if matches!(
+        locale,
+        Locale::PortugueseBrazil | Locale::PortuguesePortugal
+    ) {
         pt
     } else {
         en
