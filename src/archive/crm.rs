@@ -143,7 +143,9 @@ impl Store {
 #[derive(Clone, PartialEq)]
 pub enum Operation {
     Load,
-    Delete { id: i64 },
+    Delete {
+        id: i64,
+    },
     Add {
         name: String,
         notes: String,
@@ -178,7 +180,9 @@ impl std::fmt::Debug for Request {
 
 pub enum Change {
     Loaded(Vec<Lead>),
-    Deleted { id: i64 },
+    Deleted {
+        id: i64,
+    },
     Added(Lead),
     Updated {
         id: i64,
@@ -358,7 +362,9 @@ mod tests {
         store.delete(lead.id).unwrap();
         assert!(store.leads().unwrap().is_empty());
         assert!(store.delete(lead.id).is_err());
-        let recreated = store.insert_linked("Example", "fixture@s.whatsapp.net").unwrap();
+        let recreated = store
+            .insert_linked("Example", "fixture@s.whatsapp.net")
+            .unwrap();
         assert_eq!(recreated.chat_id, lead.chat_id);
     }
 

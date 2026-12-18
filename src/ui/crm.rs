@@ -509,7 +509,10 @@ fn board(
                             preview.confirm_delete = false;
                         }
                     });
-                } else if ui.button(tr(locale, "Delete lead", "Excluir lead")).clicked() {
+                } else if ui
+                    .button(tr(locale, "Delete lead", "Excluir lead"))
+                    .clicked()
+                {
                     preview.confirm_delete = true;
                 }
             });
