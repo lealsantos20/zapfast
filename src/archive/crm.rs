@@ -115,12 +115,14 @@ impl Store {
             .ok_or_else(|| anyhow::anyhow!("Linked lead not found"))
     }
 
-    /// Atomically updates the notes and stage of an existing lead.
-    pub fn update(&self, id: i64, notes: &str, stage: i64) -> Result<()> {
+    /// Atomically updates the editable fields without changing the chat link.
+    pub fn update(&self, id: i64, name: &str, notes: &str, stage: i64) -> Result<()> {
+        let name = name.trim();
+        ensure!(!name.is_empty(), "Lead name is required");
         ensure!((0..=4).contains(&stage), "Invalid lead stage");
         let changed = self.connection.execute(
-            "UPDATE leads SET notes = ?1, stage = ?2 WHERE id = ?3 AND owner = ?4",
-            params![notes, stage, id, self.owner],
+            "UPDATE leads SET name = ?1, notes = ?2, stage = ?3 WHERE id = ?4 AND owner = ?5",
+            params![name, notes, stage, id, self.owner],
         )?;
         ensure!(changed == 1, "Lead not found");
         Ok(())
@@ -133,7 +135,12 @@ pub enum Operation {
     Load,
     Add { name: String, notes: String },
     AddLinked { name: String, chat_id: String },
-    Update { id: i64, notes: String, stage: i64 },
+    Update {
+        id: i64,
+        name: String,
+        notes: String,
+        stage: i64,
+    },
 }
 
 #[derive(Clone, PartialEq)]
@@ -155,7 +162,12 @@ impl std::fmt::Debug for Request {
 pub enum Change {
     Loaded(Vec<Lead>),
     Added(Lead),
-    Updated { id: i64, notes: String, stage: i64 },
+    Updated {
+        id: i64,
+        name: String,
+        notes: String,
+        stage: i64,
+    },
 }
 
 pub struct Response {
@@ -206,9 +218,19 @@ impl Store {
             Operation::AddLinked { name, chat_id } => {
                 Change::Added(self.insert_linked(&name, &chat_id)?)
             }
-            Operation::Update { id, notes, stage } => {
-                self.update(id, &notes, stage)?;
-                Change::Updated { id, notes, stage }
+            Operation::Update {
+                id,
+                name,
+                notes,
+                stage,
+            } => {
+                self.update(id, &name, &notes, stage)?;
+                Change::Updated {
+                    id,
+                    name: name.trim().to_owned(),
+                    notes,
+                    stage,
+                }
             }
         })
     }
@@ -226,9 +248,10 @@ mod tests {
         let store = Store::with_key(&path, &key, "111").unwrap();
         assert!(store.insert("  ", "").is_err());
         let id = store.insert(" Example ", "fixture note").unwrap();
-        store.update(id, "updated fixture", 3).unwrap();
-        assert!(store.update(id, "invalid", 5).is_err());
-        assert!(store.update(id + 1, "", 0).is_err());
+        store.update(id, " Example ", "updated fixture", 3).unwrap();
+        assert!(store.update(id, "  ", "invalid", 0).is_err());
+        assert!(store.update(id, "Example", "invalid", 5).is_err());
+        assert!(store.update(id + 1, "Example", "", 0).is_err());
         drop(store);
         let bytes = std::fs::read(&path).unwrap();
         assert!(!bytes.starts_with(b"SQLite format 3\0"));
@@ -266,7 +289,7 @@ mod tests {
         drop(a);
         let b = Store::with_key(&path, &key, "222").unwrap();
         assert!(b.leads().unwrap().is_empty());
-        assert!(b.update(id, "wrong owner", 3).is_err());
+        assert!(b.update(id, "Example", "wrong owner", 3).is_err());
         b.insert("Second owner fixture", "").unwrap();
         drop(b);
         let a = Store::with_key(&path, &key, "111").unwrap();
@@ -286,6 +309,11 @@ mod tests {
             .insert_linked("Other", "fixture@s.whatsapp.net")
             .unwrap();
         assert_eq!(first, again);
+        store.update(first.id, " Renamed ", "notes", 2).unwrap();
+        let renamed = store.leads().unwrap().pop().unwrap();
+        assert_eq!(renamed.name, "Renamed");
+        assert_eq!(renamed.chat_id, first.chat_id);
+        assert_eq!(renamed.stage, 2);
         assert_eq!(store.leads().unwrap().len(), 1);
         let other = Store::with_key(&path, &[7; 32], "222").unwrap();
         assert_ne!(

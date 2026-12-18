@@ -65,6 +65,7 @@ pub(crate) struct Preview {
     name: String,
     notes: String,
     selected: Option<i64>,
+    edit_name: String,
     edit_notes: String,
     edit_stage: Stage,
 }
@@ -109,11 +110,12 @@ impl Preview {
     }
 
     fn save(&mut self) -> Option<Request> {
-        if !self.loaded {
+        if !self.loaded || self.edit_name.trim().is_empty() {
             return None;
         }
         self.request(Operation::Update {
             id: self.selected?,
+            name: self.edit_name.trim().to_owned(),
             notes: self.edit_notes.clone(),
             stage: self.edit_stage as i64,
         })
@@ -122,6 +124,7 @@ impl Preview {
     fn select(&mut self, id: i64) {
         if let Some(lead) = self.leads.iter().find(|lead| lead.id == id) {
             self.selected = Some(id);
+            self.edit_name.clone_from(&lead.name);
             self.edit_notes.clone_from(&lead.notes);
             self.edit_stage = Stage::ALL
                 .get(lead.stage as usize)
@@ -154,8 +157,14 @@ impl Preview {
                 self.notes.clear();
                 self.creating = false;
             }
-            Ok(Change::Updated { id, notes, stage }) => {
+            Ok(Change::Updated {
+                id,
+                name,
+                notes,
+                stage,
+            }) => {
                 if let Some(lead) = self.leads.iter_mut().find(|lead| lead.id == id) {
+                    lead.name = name;
                     lead.notes = notes;
                     lead.stage = stage;
                 }
@@ -434,7 +443,6 @@ fn board(
     if let Some(id) = preview.selected
         && let Some(lead) = preview.leads.iter().find(|lead| lead.id == id)
     {
-        let name = lead.name.clone();
         let chat_id = lead.chat_id.clone();
         ui.add_space(12.0);
         Frame::new()
@@ -443,7 +451,8 @@ fn board(
             .corner_radius(8)
             .show(ui, |ui| {
                 ui.strong(tr(locale, "Lead details", "Detalhes do lead"));
-                ui.label(name);
+                ui.label(tr(locale, "Name", "Nome"));
+                ui.add(TextEdit::singleline(&mut preview.edit_name).desired_width(260.0));
                 if let Some(id) = chat_id.as_ref()
                     && available.as_ref() == Some(id)
                     && ui
@@ -465,7 +474,10 @@ fn board(
                     }
                 });
                 if ui
-                    .button(tr(locale, "Save changes", "Salvar alterações"))
+                    .add_enabled(
+                        !preview.edit_name.trim().is_empty(),
+                        egui::Button::new(tr(locale, "Save changes", "Salvar alterações")),
+                    )
                     .clicked()
                     && request.is_none()
                 {
@@ -582,6 +594,7 @@ mod tests {
         assert!(preview.visible(&preview.leads[0]));
         preview.search = "missing".into();
         assert!(!preview.visible(&preview.leads[0]));
+        preview.edit_name = " Renamed ".into();
         preview.edit_stage = Stage::Won;
         let request = preview.save().unwrap();
         assert_eq!(preview.count(Stage::New), 1);
@@ -590,11 +603,13 @@ mod tests {
             token: request.token,
             result: Ok(Change::Updated {
                 id: 42,
+                name: "Renamed".into(),
                 notes: "Sample notes".into(),
                 stage: 3,
             }),
         });
         assert_eq!(preview.count(Stage::Won), 1);
+        assert_eq!(preview.leads[0].name, "Renamed");
     }
 
     #[test]
