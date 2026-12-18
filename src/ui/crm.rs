@@ -352,7 +352,9 @@ fn board(ui: &mut Ui, preview: &mut Preview, locale: Locale, palette: &Palette) 
                         ui.selectable_value(&mut preview.edit_stage, stage, stage.label(locale));
                     }
                 });
-                if ui.button(tr(locale, "Save changes", "Salvar alterações")).clicked()
+                if ui
+                    .button(tr(locale, "Save changes", "Salvar alterações"))
+                    .clicked()
                     && request.is_none()
                 {
                     request = preview.save();

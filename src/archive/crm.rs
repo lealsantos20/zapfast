@@ -60,9 +60,9 @@ impl Store {
 
     /// Reads only manually entered CRM records, in stable insertion order.
     pub fn leads(&self) -> Result<Vec<Lead>> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, name, notes, stage FROM leads WHERE owner = ?1 ORDER BY id",
-        )?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, name, notes, stage FROM leads WHERE owner = ?1 ORDER BY id")?;
         let rows = statement.query_map([&self.owner], |row| {
             Ok(Lead {
                 id: row.get(0)?,
@@ -101,15 +101,8 @@ impl Store {
 #[derive(Clone, PartialEq)]
 pub enum Operation {
     Load,
-    Add {
-        name: String,
-        notes: String,
-    },
-    Update {
-        id: i64,
-        notes: String,
-        stage: i64,
-    },
+    Add { name: String, notes: String },
+    Update { id: i64, notes: String, stage: i64 },
 }
 
 #[derive(Clone, PartialEq)]
@@ -131,11 +124,7 @@ impl std::fmt::Debug for Request {
 pub enum Change {
     Loaded(Vec<Lead>),
     Added(Lead),
-    Updated {
-        id: i64,
-        notes: String,
-        stage: i64,
-    },
+    Updated { id: i64, notes: String, stage: i64 },
 }
 
 pub struct Response {
@@ -261,4 +250,3 @@ mod tests {
         assert!(!database_path(dir.path()).exists());
     }
 }
-
